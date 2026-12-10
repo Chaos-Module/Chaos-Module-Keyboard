@@ -1,0 +1,9 @@
+{
+  "repository": "https://android.googlesource.com/platform/packages/inputmethods/PinyinIME",
+  "commit": "49aebad1c1cfbbcaa9288ffed5161e79e57c3679",
+  "path": "jni/data/rawdict_utf16_65105_freq.txt",
+  "blob": "28805ba68eb8df265c1d227fb99e841ff3302aef",
+  "sha256": "408700f28a56091fa07f3b849a0f134fbfc71e6b2ae9b3f52973a5b076f599ff",
+  "license": "Apache-2.0",
+  "rows": 65105
+}
