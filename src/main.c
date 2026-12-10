@@ -1,20 +1,34 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "cube_plugin.h"
+#include "pinyin.c"
 static const cube_host_v1 *host;
-static uint32_t mode;
+static uint32_t mode,last_alpha,seen_session;
 static uint8_t saved[CUBE_INPUT_BYTES+1];
 static uint32_t saved_length;
+static char spelling[PINYIN_BYTES+1];
+static uint32_t spelling_length,choice_offset,choice_total;
+static pinyin_choice choices[PINYIN_CHOICES];
+
+static void refresh_choices(void) {
+  choice_total=pinyin_lookup(spelling,spelling_length,choice_offset,choices);
+}
+static void reset_spelling(void) {
+  spelling_length=0;spelling[0]=0;choice_offset=0;refresh_choices();
+}
 static int32_t activate(const cube_host_v1 *api) {
   if (!api || api->abi!=1 || api->size<sizeof(*api) || !api->register_input_provider
-      || !api->request_input || !api->read_input || !api->edit_input || !api->finish_input) return -71;
+      || !api->request_input || !api->read_input || !api->edit_input || !api->finish_input
+      || !api->input_session) return -71;
   int32_t status=api->register_input_provider(api->owner,1);
   if (status) return status;
-  host=api;mode=0;saved_length=0;saved[0]=0;return 0;
+  host=api;mode=3;last_alpha=3;seen_session=0;saved_length=0;saved[0]=0;
+  reset_spelling();return 0;
 }
 static int32_t deactivate(void) {
-  host=0;mode=0;saved_length=0;
+  host=0;mode=3;last_alpha=3;seen_session=0;saved_length=0;
   for (uint32_t i=0;i<sizeof(saved);i++) saved[i]=0;
-  return 0;
+  for (uint32_t i=0;i<sizeof(spelling);i++) spelling[i]=0;
+  reset_spelling();return 0;
 }
 static const char *title(uint32_t page) {(void)page;return "键盘";}
 static int32_t render(uint32_t page,const cube_ui_v1 *ui) {
@@ -31,28 +45,118 @@ static int32_t render(uint32_t page,const cube_ui_v1 *ui) {
     return 0;
   }
   if (length<0 || state!=CUBE_INPUT_EDITING) return -2;
-  if (ui->size<sizeof(cube_keyboard_ui_v1)) return -71;
-  const cube_keyboard_ui_v1 *keyboard=(const cube_keyboard_ui_v1 *)ui;
-  if (!keyboard->keyboard) return -71;
+  uint32_t session=host->input_session(host->owner);
+  if (!session) return -2;
+  if (session!=seen_session) {
+    seen_session=session;mode=3;last_alpha=3;reset_spelling();
+  }
+  ui->row(ui->parent,"输入方式",mode==3 ? "中文拼音" : mode==2 ? "数字与符号" : "英文",2,0);
   ui->row(ui->parent,length ? (const char *)text : "请输入",0,0,CUBE_ROW_PANEL|CUBE_ROW_INFO);
-  return keyboard->keyboard(ui->owner,mode);
+  if (spelling_length) {
+    ui->row(ui->parent,spelling,0,0,CUBE_ROW_TEXT|CUBE_ROW_INFO);
+    if (!choice_total) ui->row(ui->parent,"无候选，收起保留原拼音",0,0,CUBE_ROW_TEXT|CUBE_ROW_INFO);
+  }
+  if (mode!=3) {
+    if (ui->size<sizeof(cube_keyboard_ui_v1)) return -71;
+    const cube_keyboard_ui_v1 *keyboard=(const cube_keyboard_ui_v1 *)ui;
+    return keyboard->keyboard ? keyboard->keyboard(ui->owner,mode):-71;
+  }
+  if (ui->size<sizeof(cube_chinese_ui_v1)) return -71;
+  const cube_chinese_ui_v1 *chinese=(const cube_chinese_ui_v1 *)ui;
+  if (!chinese->chinese_keyboard) return -71;
+  if (choice_offset) ui->row(ui->parent,"上一组候选",0,3,0);
+  if (choice_offset+PINYIN_CHOICES<choice_total) ui->row(ui->parent,"下一组候选",0,4,0);
+  cube_candidates_v1 bar={.size=sizeof(bar),.count=0};
+  for (uint32_t i=0;i<PINYIN_CHOICES && choices[i].consumed;i++) {
+    uint32_t j=0;
+    do {bar.words[i][j]=(uint8_t)choices[i].text[j];} while (choices[i].text[j++]);
+    bar.count++;
+  }
+  return chinese->chinese_keyboard(ui->owner,&bar);
+}
+/* Atomic from the module's point of view: validate the complete UTF-8 length
+ * against the current host session before any scalar write. Callbacks are
+ * synchronous on the UI owner, so no other editor can interleave. */
+static int32_t commit_text(const char *word) {
+  uint32_t bytes=0;
+  while (word[bytes]) bytes++;
+  uint8_t output[CUBE_INPUT_BYTES+1];uint32_t state=0;
+  int32_t used=host->read_input(host->owner,output,sizeof(output),&state);
+  if (used<0 || state!=CUBE_INPUT_EDITING) return -2;
+  if ((uint32_t)used+bytes>CUBE_INPUT_BYTES) return -28;
+  for (uint32_t i=0;i<bytes;) {
+    uint8_t first=(uint8_t)word[i++];uint32_t scalar=first;
+    if (first>=0xc0) {
+      uint32_t count=first<0xe0 ? 1:first<0xf0 ? 2:3;
+      scalar=first&((1u<<(6-count))-1);
+      while (count--) scalar=scalar<<6|((uint8_t)word[i++]&63);
+    }
+    int32_t status=host->edit_input(host->owner,scalar);
+    if (status) return status;
+  }
+  return 0;
+}
+static int32_t choose(uint32_t index) {
+  if (index>=PINYIN_CHOICES || !choices[index].consumed) return -22;
+  int32_t status=commit_text(choices[index].text);
+  if (status) return status;
+  uint32_t consumed=choices[index].consumed;
+  for (uint32_t i=consumed;i<=spelling_length;i++) spelling[i-consumed]=spelling[i];
+  spelling_length-=consumed;choice_offset=0;refresh_choices();return 0;
+}
+static int32_t settle_spelling(void) {
+  while (spelling_length) {
+    if (choice_total) {
+      int32_t status=choose(0);if (status) return status;
+    } else {
+      int32_t status=commit_text(spelling);if (status) return status;
+      reset_spelling();
+    }
+  }
+  return 0;
 }
 static int32_t event(uint32_t page,uint32_t action) {
   if (!host || page>1) return -22;
   if (!page) {
     if (action!=1) return -22;
-    mode=0;return host->request_input(host->owner,saved,saved_length);
+    return host->request_input(host->owner,saved,saved_length);
   }
   int32_t status=0;
-  if (action==128) mode=mode==1 ? 0 : 1;
-  else if (action==129) mode=mode==2 ? 0 : 2;
-  else if (action==133) return host->finish_input(host->owner,1);
-  else if (action==130) status=host->edit_input(host->owner,CUBE_INPUT_BACKSPACE);
-  else {
+  if (action==2) {
+    status=settle_spelling();
+    if (!status) {mode=mode==3 ? 0:mode==2 ? 3:2;if (mode!=2) last_alpha=mode;}
+  } else if (action==3 || action==4) {
+    if (mode!=3 || (action==3 && !choice_offset) ||
+        (action==4 && choice_offset+PINYIN_CHOICES>=choice_total)) return -22;
+    choice_offset=action==3 ? choice_offset-PINYIN_CHOICES:choice_offset+PINYIN_CHOICES;refresh_choices();
+  } else if (action>=CUBE_KEYBOARD_CANDIDATE_ACTION && action<CUBE_KEYBOARD_CANDIDATE_ACTION+PINYIN_CHOICES) {
+    if (mode!=3) return -22;
+    status=choose(action-CUBE_KEYBOARD_CANDIDATE_ACTION);
+  } else if (action==128) {
+    if (mode>1) return -22;
+    mode=mode==1 ? 0:1;last_alpha=mode;
+  } else if (action==129) {
+    mode=mode==2 ? last_alpha:2;
+  } else if (action==133) {
+    status=settle_spelling();
+    if (!status) return host->finish_input(host->owner,1);
+  } else if (action==130) {
+    if (mode==3 && spelling_length) {
+      spelling[--spelling_length]=0;choice_offset=0;refresh_choices();
+    } else status=host->edit_input(host->owner,CUBE_INPUT_BACKSPACE);
+  } else if (mode==3) {
+    if (action>='A' && action<='Z') action+='a'-'A';
+    if (action>='a' && action<='z') {
+      if (spelling_length==PINYIN_BYTES) status=-28;
+      else {spelling[spelling_length++]=(char)action;spelling[spelling_length]=0;choice_offset=0;refresh_choices();}
+    } else if (action==' ') {
+      status=spelling_length ? (choice_total ? choose(0):settle_spelling()) : host->edit_input(host->owner,' ');
+    } else return -22;
+  } else {
     if (mode!=2 && action>='A' && action<='Z' && mode==0) action+='a'-'A';
     status=host->edit_input(host->owner,action);
   }
-  /* Full input is unchanged; still repaint to preserve current session. */
+  /* Full input remains unchanged and visible. */
   if (status && status!=-28) return status;
   host->redraw(host->owner);return 0;
 }
