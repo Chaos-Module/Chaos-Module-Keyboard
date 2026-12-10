@@ -66,7 +66,7 @@ static int32_t render(uint32_t page,const cube_ui_v1 *ui) {
   if (!chinese->chinese_keyboard) return -71;
   if (choice_offset) ui->row(ui->parent,"上一组候选",0,3,0);
   if (choice_offset+PINYIN_CHOICES<choice_total) ui->row(ui->parent,"下一组候选",0,4,0);
-  cube_candidates_v1 bar={.size=sizeof(bar),.count=0};
+  cube_candidates_v1 bar;bar.size=sizeof(bar);bar.count=0;
   for (uint32_t i=0;i<PINYIN_CHOICES && choices[i].consumed;i++) {
     uint32_t j=0;
     do {bar.words[i][j]=(uint8_t)choices[i].text[j];} while (choices[i].text[j++]);
