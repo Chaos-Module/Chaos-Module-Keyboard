@@ -37,8 +37,12 @@ static int32_t keyboard(uint32_t owner,uint32_t mode) {assert(owner==7);rendered
 static int32_t chinese(uint32_t owner,const cube_candidates_v1 *value) {
   assert(owner==7 && value->size==sizeof(*value));rendered_mode=3;candidates=*value;return 0;
 }
-static cube_chinese_ui_v1 ui;
-static void render(void) {assert(cube_plugin.render(1,&ui.keyboard.layout.file.file.directory.ui)==0);}
+static char composing[33];
+static int32_t preview(uint32_t owner,const uint8_t *text,const uint8_t *pinyin) {
+  assert(owner==7 && text);strcpy(composing,pinyin ? (const char *)pinyin:"");return 0;
+}
+static cube_input_ui_v1 ui;
+static void render(void) {assert(cube_plugin.render(1,&ui.chinese.keyboard.layout.file.file.directory.ui)==0);}
 static void tap(uint32_t action) {assert(cube_plugin.event(1,action)==0);render();}
 static void spell(const char *pinyin) {for (;*pinyin;pinyin++) tap((uint32_t)*pinyin);}
 static void fresh(void) {generation++;length=0;output[0]=0;active=1;render();assert(rendered_mode==3 && !candidates.count);}
@@ -46,11 +50,13 @@ int main(void) {
   cube_host_v1 host={.size=sizeof(host),.abi=1,.owner=7,.redraw=redraw,
     .register_input_provider=register_provider,.request_input=request,.read_input=read_input,
     .edit_input=edit,.finish_input=finish,.input_session=session};
-  ui.keyboard.layout.file.file.directory.ui=(cube_ui_v1){.size=sizeof(ui),.abi=1,.owner=7,.parent=1,.row=row};
-  ui.keyboard.keyboard=keyboard;ui.chinese_keyboard=chinese;
+  ui.chinese.keyboard.layout.file.file.directory.ui=(cube_ui_v1){.size=sizeof(ui),.abi=1,.owner=7,.parent=1,.row=row};
+  ui.chinese.keyboard.keyboard=keyboard;ui.chinese.chinese_keyboard=chinese;ui.input_preview=preview;
   cube_host_v1 old=host;old.size=offsetof(cube_host_v1,input_session);
   assert(cube_plugin.activate(&old)==-71);assert(cube_plugin.activate(&host)==0);
-  fresh();spell("nihao");assert(!length && candidates.count);
+  fresh();tap('N');assert(!strcmp(composing,"n"));
+  for (const char *p="IHAO";*p;p++) assert(cube_plugin.event(1,(uint32_t)*p)==0);
+  render();assert(!strcmp(composing,"nihao"));assert(!length && candidates.count);
   assert(!strcmp((const char *)candidates.words[0],"你好"));
   tap(CUBE_KEYBOARD_CANDIDATE_ACTION);assert(!strcmp((char *)output,"你好"));
   tap(130);assert(!strcmp((char *)output,"你"));
@@ -67,7 +73,7 @@ int main(void) {
   for (uint32_t i=0;i<5;i++) tap(130); // clear preedit only.
   assert(length==511);tap(130);assert(length==510);
   fresh();for (uint32_t i=0;i<33;i++) tap('z');assert(!length && !candidates.count);
-  tap(2);assert(length==32 && rendered_mode==0);tap('Q');assert(output[32]=='q');
+  tap(CUBE_KEYBOARD_LANGUAGE);assert(length==32 && rendered_mode==0);tap('Q');assert(output[32]=='q');
   tap(128);tap('W');assert(output[33]=='W');tap(129);tap('1');assert(output[34]=='1');
   assert(cube_plugin.event(1,267)==-22);
   assert(cube_plugin.deactivate()==0);assert(cube_plugin.event(1,'A')==-22);

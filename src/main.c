@@ -50,12 +50,11 @@ static int32_t render(uint32_t page,const cube_ui_v1 *ui) {
   if (session!=seen_session) {
     seen_session=session;mode=3;last_alpha=3;reset_spelling();
   }
-  ui->row(ui->parent,"输入方式",mode==3 ? "中文拼音" : mode==2 ? "数字与符号" : "英文",2,0);
-  ui->row(ui->parent,length ? (const char *)text : "请输入",0,0,CUBE_ROW_PANEL|CUBE_ROW_INFO);
-  if (spelling_length) {
-    ui->row(ui->parent,spelling,0,0,CUBE_ROW_TEXT|CUBE_ROW_INFO);
-    if (!choice_total) ui->row(ui->parent,"无候选，收起保留原拼音",0,0,CUBE_ROW_TEXT|CUBE_ROW_INFO);
-  }
+  if (ui->size<sizeof(cube_input_ui_v1)) return -71;
+  const cube_input_ui_v1 *input=(const cube_input_ui_v1 *)ui;
+  if (!input->input_preview) return -71;
+  int32_t preview=input->input_preview(ui->owner,text,mode==3 ? (const uint8_t *)spelling:0);
+  if (preview) return preview;
   if (mode!=3) {
     if (ui->size<sizeof(cube_keyboard_ui_v1)) return -71;
     const cube_keyboard_ui_v1 *keyboard=(const cube_keyboard_ui_v1 *)ui;
@@ -122,9 +121,9 @@ static int32_t event(uint32_t page,uint32_t action) {
     return host->request_input(host->owner,saved,saved_length);
   }
   int32_t status=0;
-  if (action==2) {
+  if (action==CUBE_KEYBOARD_LANGUAGE) {
     status=settle_spelling();
-    if (!status) {mode=mode==3 ? 0:mode==2 ? 3:2;if (mode!=2) last_alpha=mode;}
+    if (!status) {mode=mode==3 ? 0:3;last_alpha=mode;}
   } else if (action==3 || action==4) {
     if (mode!=3 || (action==3 && !choice_offset) ||
         (action==4 && choice_offset+PINYIN_CHOICES>=choice_total)) return -22;
