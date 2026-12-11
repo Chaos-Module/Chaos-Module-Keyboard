@@ -4,7 +4,8 @@
 static const cube_host_v1 *host;
 static uint32_t mode,last_alpha,seen_session;
 static uint8_t saved[CUBE_INPUT_BYTES+1];
-static uint32_t saved_length;
+static uint32_t saved_length,numeric_length,test_numeric;
+static uint8_t numeric_saved[CUBE_INPUT_BYTES+1];
 static char spelling[PINYIN_BYTES+1];
 static uint32_t spelling_length,choice_offset,choice_total;
 static pinyin_choice choices[PINYIN_CHOICES];
@@ -16,16 +17,17 @@ static void reset_spelling(void) {
   spelling_length=0;spelling[0]=0;choice_offset=0;refresh_choices();
 }
 static int32_t activate(const cube_host_v1 *api) {
-  if (!api || api->abi!=1 || api->size<sizeof(*api) || !api->register_input_provider
+  if (!api || api->abi!=1 || api->size<offsetof(cube_host_v1,request_numeric) || !api->register_input_provider
       || !api->request_input || !api->read_input || !api->edit_input || !api->finish_input
       || !api->input_session) return -71;
   int32_t status=api->register_input_provider(api->owner,1);
   if (status) return status;
-  host=api;mode=3;last_alpha=3;seen_session=0;saved_length=0;saved[0]=0;
+  host=api;mode=3;last_alpha=3;seen_session=0;saved_length=0;saved[0]=0;numeric_length=0;numeric_saved[0]=0;test_numeric=0;
   reset_spelling();return 0;
 }
 static int32_t deactivate(void) {
-  host=0;mode=3;last_alpha=3;seen_session=0;saved_length=0;
+  host=0;mode=3;last_alpha=3;seen_session=0;saved_length=0;numeric_length=0;test_numeric=0;
+  for (uint32_t i=0;i<sizeof(numeric_saved);i++) numeric_saved[i]=0;
   for (uint32_t i=0;i<sizeof(saved);i++) saved[i]=0;
   for (uint32_t i=0;i<sizeof(spelling);i++) spelling[i]=0;
   reset_spelling();return 0;
@@ -37,10 +39,14 @@ static int32_t render(uint32_t page,const cube_ui_v1 *ui) {
   int32_t length=host->read_input(host->owner,text,sizeof(text),&state);
   if (!page) {
     if (length>=0 && state==CUBE_INPUT_ACCEPTED) {
-      saved_length=(uint32_t)length;
-      for (uint32_t i=0;i<=saved_length;i++) saved[i]=text[i];
+      uint8_t *target=test_numeric ? numeric_saved:saved;
+      if (test_numeric) numeric_length=(uint32_t)length; else saved_length=(uint32_t)length;
+      for (uint32_t i=0;i<=(uint32_t)length;i++) target[i]=text[i];
     }
     ui->row(ui->parent,"测试",0,1,0);
+    if (host->size>=offsetof(cube_host_v1,set_screen_timeout_ms) && host->request_numeric)
+      ui->row(ui->parent,"数字测试",0,2,0);
+    if (numeric_length) ui->row(ui->parent,(const char *)numeric_saved,0,0,CUBE_ROW_PANEL|CUBE_ROW_INFO);
     if (saved_length) ui->row(ui->parent,(const char *)saved,0,0,CUBE_ROW_PANEL|CUBE_ROW_INFO);
     return 0;
   }
@@ -48,7 +54,10 @@ static int32_t render(uint32_t page,const cube_ui_v1 *ui) {
   uint32_t session=host->input_session(host->owner);
   if (!session) return -2;
   if (session!=seen_session) {
-    seen_session=session;mode=3;last_alpha=3;reset_spelling();
+    seen_session=session;
+    uint32_t kind=host->size>=offsetof(cube_host_v1,set_screen_timeout_ms) && host->input_kind
+        ? host->input_kind(host->owner):0;
+    mode=kind==1 ? 4:3;last_alpha=3;reset_spelling();
   }
   if (ui->size<sizeof(cube_input_ui_v1)) return -71;
   const cube_input_ui_v1 *input=(const cube_input_ui_v1 *)ui;
@@ -117,10 +126,15 @@ static int32_t settle_spelling(void) {
 static int32_t event(uint32_t page,uint32_t action) {
   if (!host || page>1) return -22;
   if (!page) {
+    if (action==2 && host->size>=offsetof(cube_host_v1,set_screen_timeout_ms) && host->request_numeric) {
+      test_numeric=1;
+      return host->request_numeric(host->owner,numeric_saved,numeric_length,0);
+    }
     if (action!=1) return -22;
-    return host->request_input(host->owner,saved,saved_length);
+    test_numeric=0;return host->request_input(host->owner,saved,saved_length);
   }
   int32_t status=0;
+  if (mode==4 && action!=133 && action!=130 && (action<'0' || action>'9')) return -22;
   if (action==CUBE_KEYBOARD_LANGUAGE) {
     status=settle_spelling();
     if (!status) {mode=mode==3 ? 0:3;last_alpha=mode;}

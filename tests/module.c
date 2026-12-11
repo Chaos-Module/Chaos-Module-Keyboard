@@ -41,15 +41,20 @@ static char composing[33];
 static int32_t preview(uint32_t owner,const uint8_t *text,const uint8_t *pinyin) {
   assert(owner==7 && text);strcpy(composing,pinyin ? (const char *)pinyin:"");return 0;
 }
+static uint32_t numeric;
+static uint32_t input_kind(uint32_t owner) {assert(owner==7);return numeric;}
+static int32_t request_numeric(uint32_t owner,const uint8_t *text,uint32_t count,uint32_t action) {
+  assert(action==0);numeric=1;return request(owner,text,count);
+}
 static cube_input_ui_v1 ui;
 static void render(void) {assert(cube_plugin.render(1,&ui.chinese.keyboard.layout.file.file.directory.ui)==0);}
 static void tap(uint32_t action) {assert(cube_plugin.event(1,action)==0);render();}
 static void spell(const char *pinyin) {for (;*pinyin;pinyin++) tap((uint32_t)*pinyin);}
-static void fresh(void) {generation++;length=0;output[0]=0;active=1;render();assert(rendered_mode==3 && !candidates.count);}
+static void fresh(void) {numeric=0;generation++;length=0;output[0]=0;active=1;render();assert(rendered_mode==3 && !candidates.count);}
 int main(void) {
   cube_host_v1 host={.size=sizeof(host),.abi=1,.owner=7,.redraw=redraw,
     .register_input_provider=register_provider,.request_input=request,.read_input=read_input,
-    .edit_input=edit,.finish_input=finish,.input_session=session};
+    .edit_input=edit,.finish_input=finish,.input_session=session,.input_kind=input_kind,.request_numeric=request_numeric};
   ui.chinese.keyboard.layout.file.file.directory.ui=(cube_ui_v1){.size=sizeof(ui),.abi=1,.owner=7,.parent=1,.row=row};
   ui.chinese.keyboard.keyboard=keyboard;ui.chinese.chinese_keyboard=chinese;ui.input_preview=preview;
   cube_host_v1 old=host;old.size=offsetof(cube_host_v1,input_session);
@@ -76,6 +81,11 @@ int main(void) {
   tap(CUBE_KEYBOARD_LANGUAGE);assert(length==32 && rendered_mode==0);tap('Q');assert(output[32]=='q');
   tap(128);tap('W');assert(output[33]=='W');tap(129);tap('1');assert(output[34]=='1');
   assert(cube_plugin.event(1,267)==-22);
+  generation++;numeric=1;length=0;output[0]=0;active=1;render();assert(rendered_mode==4);
+  tap('1');tap('2');tap('0');assert(!strcmp((char *)output,"120"));
+  for (uint32_t i=0;i<4;i++) {uint32_t invalid[]={134,128,129,'a'};assert(cube_plugin.event(1,invalid[i])==-22);}
+  tap(130);assert(!strcmp((char *)output,"12"));
+  assert(cube_plugin.event(1,133)==0 && !active);
   assert(cube_plugin.deactivate()==0);assert(cube_plugin.event(1,'A')==-22);
   puts("Chinese composition, phrases, paging, cancel generations, bounded commits and Latin modes passed");
 }
