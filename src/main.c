@@ -57,7 +57,9 @@ static int32_t render(uint32_t page,const cube_ui_v1 *ui) {
     seen_session=session;
     uint32_t kind=host->size>=offsetof(cube_host_v1,set_screen_timeout_ms) && host->input_kind
         ? host->input_kind(host->owner):0;
-    mode=kind==1 ? 4:3;last_alpha=3;reset_spelling();
+    /* kind 2 is the NSH command session. It starts on the English layout,
+     * while ordinary text sessions retain the Chinese provider default. */
+    mode=kind==1 ? 4:(kind==2 ? 0:3);last_alpha=mode==3 ? 3:0;reset_spelling();
   }
   if (ui->size<sizeof(cube_input_ui_v1)) return -71;
   const cube_input_ui_v1 *input=(const cube_input_ui_v1 *)ui;
@@ -135,7 +137,10 @@ static int32_t event(uint32_t page,uint32_t action) {
   }
   int32_t status=0;
   if (mode==4 && action!=133 && action!=130 && (action<'0' || action>'9')) return -22;
-  if (action==CUBE_KEYBOARD_LANGUAGE) {
+  if (action==135) {
+    status=settle_spelling();
+    if (!status) return host->finish_input(host->owner,1);
+  } else if (action==CUBE_KEYBOARD_LANGUAGE) {
     status=settle_spelling();
     if (!status) {mode=mode==3 ? 0:3;last_alpha=mode;}
   } else if (action==3 || action==4) {

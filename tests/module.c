@@ -81,6 +81,8 @@ int main(void) {
   tap(CUBE_KEYBOARD_LANGUAGE);assert(length==32 && rendered_mode==0);tap('Q');assert(output[32]=='q');
   tap(128);tap('W');assert(output[33]=='W');tap(129);tap('1');assert(output[34]=='1');
   assert(cube_plugin.event(1,267)==-22);
+  generation++;numeric=2;length=0;output[0]=0;active=1;render();assert(rendered_mode==0);
+  tap('Q');assert(!strcmp((char *)output,"q"));assert(cube_plugin.event(1,CUBE_KEYBOARD_ENTER)==0);assert(!active && finished==2);
   generation++;numeric=1;length=0;output[0]=0;active=1;render();assert(rendered_mode==4);
   tap('1');tap('2');tap('0');assert(!strcmp((char *)output,"120"));
   for (uint32_t i=0;i<4;i++) {uint32_t invalid[]={134,128,129,'a'};assert(cube_plugin.event(1,invalid[i])==-22);}
