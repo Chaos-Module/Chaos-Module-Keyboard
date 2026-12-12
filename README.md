@@ -14,7 +14,10 @@ Core 默认打包、默认启用。模块管理 → 键盘 → 进入模块 → 
 宿主复制输入与结果，无借用指针跨回调保留。API见Core sdk/include/cube_plugin.h。
 编译由Core `python3 build.py --all`默认完成，也可参与`--approve-cube all`。
 主机与ARM模型验证分别记录；尚待真机手势、字体及持续输入验证。
-无已授权公共远端，目前仅在modules内初始化的本地子仓库，正式发布前需发布提交。
+0.5.1 通过可选的 84 字节 UI 表传递候选分组状态。点击候选栏右侧箭头可展开当前组，
+选择后回到原键位，收起保留拼音。旧宿主仍可用行控件切换分组。
+交互参考 [Vela_input_method](https://github.com/NEORUAA/Vela_input_method/tree/b6afb1108d710e62d1e98a0466f26e1fa5e0faf4)
+的 README 中的候选展开与点选说明。未引入该仓库的代码、词库、资源或动画。
 
 ## 中文输入（0.3.0）
 

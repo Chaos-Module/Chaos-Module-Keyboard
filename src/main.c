@@ -85,14 +85,21 @@ static int32_t render(uint32_t page,const cube_ui_v1 *ui) {
   if (ui->size<sizeof(cube_chinese_ui_v1)) return -71;
   const cube_chinese_ui_v1 *chinese=(const cube_chinese_ui_v1 *)ui;
   if (!chinese->chinese_keyboard) return -71;
-  if (choice_offset) ui->row(ui->parent,"上一组候选",0,3,0);
-  if (choice_offset+PINYIN_CHOICES<choice_total) ui->row(ui->parent,"下一组候选",0,4,0);
   cube_candidates_v1 bar;bar.size=sizeof(bar);bar.count=0;
   for (uint32_t i=0;i<PINYIN_CHOICES && choices[i].consumed;i++) {
     uint32_t j=0;
     do {bar.words[i][j]=(uint8_t)choices[i].text[j];} while (choices[i].text[j++]);
     bar.count++;
   }
+  uint32_t flags=choice_offset ? CUBE_CANDIDATES_HAS_PREVIOUS:0;
+  if (choice_offset+PINYIN_CHOICES<choice_total) flags|=CUBE_CANDIDATES_HAS_NEXT;
+  if (ui->size>=sizeof(cube_candidate_ui_v1)) {
+    const cube_candidate_ui_v1 *picker=(const cube_candidate_ui_v1 *)ui;
+    if (picker->candidate_page) return picker->candidate_page(ui->owner,&bar,flags);
+  }
+  /* A v1 host without the paging tail still owns ordinary navigation rows. */
+  if (flags&CUBE_CANDIDATES_HAS_PREVIOUS) ui->row(ui->parent,"上一组候选",0,3,0);
+  if (flags&CUBE_CANDIDATES_HAS_NEXT) ui->row(ui->parent,"下一组候选",0,4,0);
   return chinese->chinese_keyboard(ui->owner,&bar);
 }
 /* Atomic from the module's point of view: validate the complete UTF-8 length
@@ -160,6 +167,8 @@ static int32_t event(uint32_t page,uint32_t action) {
     return status;
   }
   int32_t status=0;
+  if (action==CUBE_KEYBOARD_PREVIOUS_BATCH) action=3;
+  if (action==CUBE_KEYBOARD_NEXT_BATCH) action=4;
   if (mode==4 && action!=133 && action!=130 && (action<'0' || action>'9')) return -22;
   if (action==135) {
     status=settle_spelling();

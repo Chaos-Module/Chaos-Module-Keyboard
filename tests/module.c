@@ -46,8 +46,14 @@ static uint32_t input_kind(uint32_t owner) {assert(owner==7);return numeric;}
 static int32_t request_numeric(uint32_t owner,const uint8_t *text,uint32_t count,uint32_t action) {
   assert(action==0);numeric=1;return request(owner,text,count);
 }
-static cube_input_ui_v1 ui;
-static void render(void) {assert(cube_plugin.render(1,&ui.chinese.keyboard.layout.file.file.directory.ui)==0);}
+static uint32_t page_flags;
+static int32_t paged(uint32_t owner,const cube_candidates_v1 *value,uint32_t flags) {
+  page_flags=flags;
+  return chinese(owner,value);
+}
+static cube_candidate_ui_v1 picker;
+#define input_ui picker.navigation.list.controls.input
+static void render(void) {assert(cube_plugin.render(1,&input_ui.chinese.keyboard.layout.file.file.directory.ui)==0);}
 static void tap(uint32_t action) {assert(cube_plugin.event(1,action)==0);render();}
 static void spell(const char *pinyin) {for (;*pinyin;pinyin++) tap((uint32_t)*pinyin);}
 static void fresh(void) {numeric=0;generation++;length=0;output[0]=0;active=1;render();assert(rendered_mode==3 && !candidates.count);}
@@ -55,8 +61,8 @@ int main(void) {
   cube_host_v1 host={.size=sizeof(host),.abi=1,.owner=7,.redraw=redraw,
     .register_input_provider=register_provider,.request_input=request,.read_input=read_input,
     .edit_input=edit,.finish_input=finish,.input_session=session,.input_kind=input_kind,.request_numeric=request_numeric};
-  ui.chinese.keyboard.layout.file.file.directory.ui=(cube_ui_v1){.size=sizeof(ui),.abi=1,.owner=7,.parent=1,.row=row};
-  ui.chinese.keyboard.keyboard=keyboard;ui.chinese.chinese_keyboard=chinese;ui.input_preview=preview;
+  input_ui.chinese.keyboard.layout.file.file.directory.ui=(cube_ui_v1){.size=sizeof(input_ui),.abi=1,.owner=7,.parent=1,.row=row};
+  input_ui.chinese.keyboard.keyboard=keyboard;input_ui.chinese.chinese_keyboard=chinese;input_ui.input_preview=preview;
   cube_host_v1 old=host;old.size=offsetof(cube_host_v1,input_session);
   assert(cube_plugin.activate(&old)==-71);assert(cube_plugin.activate(&host)==0);
   fresh();tap('N');assert(!strcmp(composing,"n"));
@@ -88,6 +94,18 @@ int main(void) {
   for (uint32_t i=0;i<4;i++) {uint32_t invalid[]={134,128,129,'a'};assert(cube_plugin.event(1,invalid[i])==-22);}
   tap(130);assert(!strcmp((char *)output,"12"));
   assert(cube_plugin.event(1,133)==0 && !active);
+  /* Repeat on a new host, with both absent and present optional callback. */
+  input_ui.chinese.keyboard.layout.file.file.directory.ui.size=sizeof(picker);
+  fresh();spell("shi");assert(candidates.count==12);
+  picker.candidate_page=paged;render();
+  assert(page_flags==CUBE_CANDIDATES_HAS_NEXT);
+  assert(cube_plugin.event(1,CUBE_KEYBOARD_PREVIOUS_BATCH)==-22);
+  tap(CUBE_KEYBOARD_NEXT_BATCH);assert(page_flags&CUBE_CANDIDATES_HAS_PREVIOUS);
+  assert(strcmp(first,(const char *)candidates.words[0]));
+  tap(CUBE_KEYBOARD_PREVIOUS_BATCH);
+  assert(!strcmp(first,(const char *)candidates.words[0]));
+  tap(CUBE_KEYBOARD_CANDIDATE_ACTION);assert(!strcmp(first,(char *)output));
+  assert(!page_flags && !candidates.count);
   assert(cube_plugin.deactivate()==0);assert(cube_plugin.event(1,'A')==-22);
   puts("Chinese composition, phrases, paging, cancel generations, bounded commits and Latin modes passed");
 }
