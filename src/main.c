@@ -4,8 +4,14 @@
 static const cube_host_v1 *host;
 static uint32_t mode,last_alpha,seen_session;
 static uint8_t saved[CUBE_INPUT_BYTES+1];
-static uint32_t saved_length,numeric_length,test_numeric;
-static uint8_t numeric_saved[CUBE_INPUT_BYTES+1];
+static uint32_t saved_length,numeric_length,dialog_length,test_kind;
+static uint8_t numeric_saved[CUBE_INPUT_BYTES+1],dialog_saved[CUBE_INPUT_BYTES+1];
+
+static const cube_styled_input_host_v1 *styled_host(void) {
+  if (host->size<sizeof(cube_styled_input_host_v1)) return 0;
+  const cube_styled_input_host_v1 *style=(const cube_styled_input_host_v1 *)host;
+  return style->request_styled_input ? style:0;
+}
 static char spelling[PINYIN_BYTES+1];
 static uint32_t spelling_length,choice_offset,choice_total;
 static pinyin_choice choices[PINYIN_CHOICES];
@@ -22,12 +28,13 @@ static int32_t activate(const cube_host_v1 *api) {
       || !api->input_session) return -71;
   int32_t status=api->register_input_provider(api->owner,1);
   if (status) return status;
-  host=api;mode=3;last_alpha=3;seen_session=0;saved_length=0;saved[0]=0;numeric_length=0;numeric_saved[0]=0;test_numeric=0;
+  host=api;mode=3;last_alpha=3;seen_session=0;saved_length=0;saved[0]=0;numeric_length=0;numeric_saved[0]=0;dialog_length=0;dialog_saved[0]=0;test_kind=0;
   reset_spelling();return 0;
 }
 static int32_t deactivate(void) {
-  host=0;mode=3;last_alpha=3;seen_session=0;saved_length=0;numeric_length=0;test_numeric=0;
+  host=0;mode=3;last_alpha=3;seen_session=0;saved_length=0;numeric_length=0;dialog_length=0;test_kind=0;
   for (uint32_t i=0;i<sizeof(numeric_saved);i++) numeric_saved[i]=0;
+  for (uint32_t i=0;i<sizeof(dialog_saved);i++) dialog_saved[i]=0;
   for (uint32_t i=0;i<sizeof(saved);i++) saved[i]=0;
   for (uint32_t i=0;i<sizeof(spelling);i++) spelling[i]=0;
   reset_spelling();return 0;
@@ -39,13 +46,17 @@ static int32_t render(uint32_t page,const cube_ui_v1 *ui) {
   int32_t length=host->read_input(host->owner,text,sizeof(text),&state);
   if (!page) {
     if (length>=0 && state==CUBE_INPUT_ACCEPTED) {
-      uint8_t *target=test_numeric ? numeric_saved:saved;
-      if (test_numeric) numeric_length=(uint32_t)length; else saved_length=(uint32_t)length;
+      uint8_t *target=saved;
+      if (test_kind==1) {target=numeric_saved;numeric_length=(uint32_t)length;}
+      else if (test_kind==2) {target=dialog_saved;dialog_length=(uint32_t)length;}
+      else saved_length=(uint32_t)length;
       for (uint32_t i=0;i<=(uint32_t)length;i++) target[i]=text[i];
     }
-    ui->row(ui->parent,"测试",0,1,0);
+    if (styled_host()) ui->row(ui->parent,"对话测试",0,5,0);
+    ui->row(ui->parent,styled_host() ? "混合输入测试":"测试",0,1,0);
     if (host->size>=offsetof(cube_host_v1,set_screen_timeout_ms) && host->request_numeric)
       ui->row(ui->parent,"数字测试",0,2,0);
+    if (dialog_length) ui->row(ui->parent,(const char *)dialog_saved,0,0,CUBE_ROW_PANEL|CUBE_ROW_INFO);
     if (numeric_length) ui->row(ui->parent,(const char *)numeric_saved,0,0,CUBE_ROW_PANEL|CUBE_ROW_INFO);
     if (saved_length) ui->row(ui->parent,(const char *)saved,0,0,CUBE_ROW_PANEL|CUBE_ROW_INFO);
     return 0;
@@ -128,12 +139,25 @@ static int32_t settle_spelling(void) {
 static int32_t event(uint32_t page,uint32_t action) {
   if (!host || page>1) return -22;
   if (!page) {
+    const cube_styled_input_host_v1 *style=styled_host();
+    if (action==5 && style) {
+      int32_t status=style->request_styled_input(host->owner,dialog_saved,dialog_length,0,CUBE_INPUT_STYLE_DIALOG);
+      if (!status) test_kind=2;
+      return status;
+    }
     if (action==2 && host->size>=offsetof(cube_host_v1,set_screen_timeout_ms) && host->request_numeric) {
-      test_numeric=1;
-      return host->request_numeric(host->owner,numeric_saved,numeric_length,0);
+      const uint8_t *initial=numeric_length ? numeric_saved:(const uint8_t *)"12";
+      uint32_t length=numeric_length ? numeric_length:2;
+      int32_t status=style
+          ? style->request_styled_input(host->owner,initial,length,0,CUBE_INPUT_STYLE_PERCENT)
+          : host->request_numeric(host->owner,numeric_saved,numeric_length,0);
+      if (!status) test_kind=1;
+      return status;
     }
     if (action!=1) return -22;
-    test_numeric=0;return host->request_input(host->owner,saved,saved_length);
+    int32_t status=host->request_input(host->owner,saved,saved_length);
+    if (!status) test_kind=0;
+    return status;
   }
   int32_t status=0;
   if (mode==4 && action!=133 && action!=130 && (action<'0' || action>'9')) return -22;
